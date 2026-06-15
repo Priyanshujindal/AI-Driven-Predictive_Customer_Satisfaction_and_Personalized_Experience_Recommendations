@@ -1,0 +1,271 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: BA Predictive Customer Satisfaction - Full AWS Stack
+
+Globals:
+  Function:
+    Timeout: 60
+    Runtime: python3.11
+    MemorySize: 1024
+    Environment:
+      Variables:
+        MODEL_DIR: /var/task/models
+        USE_COMPREHEND: 'true'
+        USE_BEDROCK: 'true'
+        REVIEWS_TABLE: !Ref ReviewsTable
+        DATA_BUCKET: !Ref ReviewsBucket
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: ba-csat
+
+Resources:
+  ProjectVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-vpc'
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref ProjectVpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: 10.0.1.0/24
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-private-a'
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref ProjectVpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: 10.0.2.0/24
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-private-b'
+
+  LambdaSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for event-driven Lambda
+      VpcId: !Ref ProjectVpc
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+
+  DynamoDbVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref ProjectVpc
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.dynamodb'
+      VpcEndpointType: Gateway
+      RouteTableIds:
+        - !Ref PrivateRouteTable
+
+  S3VpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref ProjectVpc
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      VpcEndpointType: Gateway
+      RouteTableIds:
+        - !Ref PrivateRouteTable
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref ProjectVpc
+
+  PrivateSubnetARouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnetBRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
+      RouteTableId: !Ref PrivateRouteTable
+
+  ReviewsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-data-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: uploads/
+            Function: !GetAtt S3ProcessorFunction.Arn
+
+  ReviewsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReviewsBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowS3InvokeLambda
+            Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action: lambda:InvokeFunction
+            Resource: !GetAtt S3ProcessorFunction.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:aws:s3:::${ReviewsBucket}'
+
+  ReviewsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${ProjectName}-reviews'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: review_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: review_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: created_at-index
+          KeySchema:
+            - AttributeName: created_at
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  SentimentFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: python3.11
+    Properties:
+      FunctionName: !Sub '${ProjectName}-sentiment'
+      CodeUri: ../
+      Handler: lambda/analyze_sentiment/handler.handler
+      Policies:
+        - ComprehendBasicAccessPolicy
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReviewsTable
+        - S3CrudPolicy:
+            BucketName: !Ref ReviewsBucket
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /sentiment
+            Method: post
+
+  CsatFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: python3.11
+    Properties:
+      FunctionName: !Sub '${ProjectName}-predict-csat'
+      CodeUri: ../
+      Handler: lambda/predict_csat/handler.handler
+      Policies:
+        - ComprehendBasicAccessPolicy
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReviewsTable
+        - S3CrudPolicy:
+            BucketName: !Ref ReviewsBucket
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /predict-csat
+            Method: post
+
+  RecommendationsFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: python3.11
+    Properties:
+      FunctionName: !Sub '${ProjectName}-recommendations'
+      CodeUri: ../
+      Handler: lambda/get_recommendations/handler.handler
+      Policies:
+        - ComprehendBasicAccessPolicy
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReviewsTable
+        - S3CrudPolicy:
+            BucketName: !Ref ReviewsBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: '*'
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /recommendations
+            Method: post
+
+  S3ProcessorFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: python3.11
+    Properties:
+      FunctionName: !Sub '${ProjectName}-s3-processor'
+      CodeUri: ../
+      Handler: lambda/process_s3_upload/handler.handler
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+        SubnetIds:
+          - !Ref PrivateSubnetA
+          - !Ref PrivateSubnetB
+      Policies:
+        - ComprehendBasicAccessPolicy
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReviewsTable
+        - S3CrudPolicy:
+            BucketName: !Ref ReviewsBucket
+        - AWSLambdaVPCAccessExecutionRole
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: '*'
+
+  S3ProcessorPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref S3ProcessorFunction
+      Principal: s3.amazonaws.com
+      SourceArn: !Sub 'arn:aws:s3:::${ReviewsBucket}'
+      SourceAccount: !Ref AWS::AccountId
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub 'https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/'
+  DataBucket:
+    Description: S3 bucket — upload reviews to uploads/ prefix
+    Value: !Ref ReviewsBucket
+  ReviewsTableName:
+    Description: DynamoDB table for review analysis records
+    Value: !Ref ReviewsTable
+  VpcId:
+    Description: Project VPC ID
+    Value: !Ref ProjectVpc

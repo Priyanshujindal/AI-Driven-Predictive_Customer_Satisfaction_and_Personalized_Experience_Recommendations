@@ -36,6 +36,33 @@ def load_data() -> pd.DataFrame:
 
 
 @st.cache_data
+def load_sample_overview_data() -> pd.DataFrame:
+    """Return representative sample review metrics when the full dataset is not yet generated."""
+    samples = [
+        ("Flight delayed 4 hours at Heathrow. Lost baggage and unhelpful ground staff.", 1.5),
+        ("Seat was cramped and in-flight entertainment stopped working mid-flight.", 2.0),
+        ("Check-in was smooth, cabin crew polite, food was average.", 3.2),
+        ("Boarding was on time and luggage arrived quickly. Decent economy flight.", 3.8),
+        ("Great crew service in Club World, comfortable lie-flat seat and smooth landing.", 4.7),
+        ("Outstanding lounge experience at Terminal 5 and attentive cabin crew.", 4.9),
+        ("Cancelled connection with minimal communication and long customer service queue.", 1.2),
+        ("Clean cabin and friendly staff, though legroom felt slightly tight.", 3.5),
+    ]
+    rows = []
+    for text, csat in samples:
+        s = analyze_text(text, use_comprehend=False)
+        rows.append(
+            {
+                "combined_text": text,
+                "csat_score": csat,
+                "label": s["label"],
+                "vader_compound": s["vader_compound"],
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+@st.cache_data
 def load_report() -> dict:
     if REPORT_PATH.exists():
         with open(REPORT_PATH, encoding="utf-8") as f:
@@ -63,31 +90,44 @@ def main() -> None:
     tabs = st.tabs(["Overview", "Analyze Review", "Topic Insights", "AWS & API", "Deployment"])
 
     with tabs[0]:
+        st.markdown(
+            "End-to-end customer satisfaction intelligence for **British Airways** — combining "
+            "NLP sentiment scoring (VADER, TextBlob, DistilBERT, Comprehend), CSAT prediction, "
+            "negative-review topic discovery (LDA & BERTopic), and personalized service recovery recommendations."
+        )
+        overview_df = df if not df.empty else load_sample_overview_data()
         if df.empty:
-            st.warning("Run: `python scripts/run_pipeline.py`")
-        else:
-            c1, c2, c3, c4, c5 = st.columns(5)
-            c1.metric("Reviews", len(df))
-            c2.metric("Avg CSAT", f"{df['csat_score'].mean():.2f}")
-            c3.metric("Negative %", f"{(df['label'] == 'negative').mean() * 100:.1f}%")
-            c4.metric("Positive %", f"{(df['label'] == 'positive').mean() * 100:.1f}%")
-            c5.metric("Neutral %", f"{(df['label'] == 'neutral').mean() * 100:.1f}%")
+            st.caption("Showing built-in sample review overview.")
 
-            col_a, col_b = st.columns(2)
-            with col_a:
-                st.plotly_chart(
-                    px.histogram(df, x="csat_score", nbins=20, title="CSAT Distribution"),
-                    use_container_width=True,
-                )
-            with col_b:
-                sc = df["label"].value_counts().reset_index()
-                sc.columns = ["sentiment", "count"]
-                st.plotly_chart(px.pie(sc, names="sentiment", values="count"), use_container_width=True)
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Reviews", len(overview_df))
+        c2.metric("Avg CSAT", f"{overview_df['csat_score'].mean():.2f}")
+        c3.metric("Negative %", f"{(overview_df['label'] == 'negative').mean() * 100:.1f}%")
+        c4.metric("Positive %", f"{(overview_df['label'] == 'positive').mean() * 100:.1f}%")
+        c5.metric("Neutral %", f"{(overview_df['label'] == 'neutral').mean() * 100:.1f}%")
 
+        col_a, col_b = st.columns(2)
+        with col_a:
             st.plotly_chart(
-                px.scatter(df, x="vader_compound", y="csat_score", color="label", opacity=0.6),
+                px.histogram(overview_df, x="csat_score", nbins=20, title="CSAT Distribution"),
                 use_container_width=True,
             )
+        with col_b:
+            sc = overview_df["label"].value_counts().reset_index()
+            sc.columns = ["sentiment", "count"]
+            st.plotly_chart(px.pie(sc, names="sentiment", values="count", title="Sentiment Breakdown"), use_container_width=True)
+
+        st.plotly_chart(
+            px.scatter(
+                overview_df,
+                x="vader_compound",
+                y="csat_score",
+                color="label",
+                opacity=0.7,
+                title="Sentiment Score vs. CSAT",
+            ),
+            use_container_width=True,
+        )
 
     with tabs[1]:
         st.subheader("Real-Time Review Analysis")

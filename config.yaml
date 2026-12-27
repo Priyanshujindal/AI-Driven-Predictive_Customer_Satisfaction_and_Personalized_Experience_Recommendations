@@ -1,0 +1,36 @@
+project:
+  name: "AI-Driven Predictive Customer Satisfaction"
+  airline: "British Airways"
+
+data:
+  raw_file: "data/raw/british_airways_reviews.csv"
+  processed_file: "data/processed/ba_reviews_enriched.csv"
+  google_drive_id: "1d6m6567y2nQvLDL2T5GbMBK8ykVYbmlF"
+  text_columns: ["title", "reviews"]
+  review_column: "reviews"
+
+nlp:
+  stopwords_language: "english"
+  min_review_length: 20
+  sentiment_methods: ["vader", "textblob", "distilbert"]
+  use_distilbert: false
+
+modeling:
+  csat_model_path: "models/csat_predictor.joblib"
+  topic_model_path: "models/lda_topic_model.joblib"
+  bertopic_model_path: "models/bertopic_model.joblib"
+  vectorizer_path: "models/tfidf_vectorizer.joblib"
+  lda_topics: 8
+  bertopic_min_topic_size: 15
+  test_size: 0.2
+  random_state: 42
+
+aws:
+  region: "us-east-1"
+  s3_bucket: "ba-csat-project-data"
+  comprehend_language: "en"
+  bedrock_model_id: "anthropic.claude-3-haiku-20240307-v1:0"
+  dynamodb_table: "ba-customer-reviews"
+
+api:
+  base_url: "http://localhost:8000"

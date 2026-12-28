@@ -67,10 +67,14 @@ def train_bertopic_model(
     }
 
 
-def get_bertopic_for_text(text: str, model_path: str) -> dict[str, Any]:
+def get_bertopic_for_text(
+    text: str,
+    model_path: str,
+    artifact: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     from src.preprocessing.nlp_pipeline import preprocess_review
 
-    artifact = joblib.load(model_path)
+    artifact = artifact if artifact is not None else joblib.load(model_path)
     model = artifact["model"]
     labels = artifact["labels"]
     clean = preprocess_review(text)

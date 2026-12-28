@@ -85,8 +85,13 @@ def train_csat_model(
     return {"metrics": metrics, "model_path": model_path}
 
 
-def predict_csat(text: str, sentiment: dict[str, float], model_path: str) -> float:
-    artifact = joblib.load(model_path)
+def predict_csat(
+    text: str,
+    sentiment: dict[str, float],
+    model_path: str,
+    artifact: dict[str, Any] | None = None,
+) -> float:
+    artifact = artifact if artifact is not None else joblib.load(model_path)
     model = artifact["model"]
     scaler = artifact["scaler"]
     tfidf = artifact["tfidf"]
@@ -209,10 +214,14 @@ def summarize_negative_topics(
     return summary
 
 
-def get_topic_for_text(text: str, model_path: str) -> dict[str, Any]:
+def get_topic_for_text(
+    text: str,
+    model_path: str,
+    artifact: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     from src.preprocessing.nlp_pipeline import preprocess_review
 
-    artifact = joblib.load(model_path)
+    artifact = artifact if artifact is not None else joblib.load(model_path)
     lda = artifact["lda"]
     vectorizer = artifact["vectorizer"]
     labels = artifact["topic_labels"]

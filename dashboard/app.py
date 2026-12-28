@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+import joblib
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -70,11 +71,28 @@ def load_report() -> dict:
     return {}
 
 
-def resolve_topic(text: str) -> dict:
+@st.cache_resource
+def load_csat_artifact():
+    if CSAT_MODEL.exists():
+        return joblib.load(CSAT_MODEL)
+    return None
+
+
+@st.cache_resource
+def load_topic_artifact():
     if BERTOPIC_MODEL.exists():
-        return get_bertopic_for_text(text, str(BERTOPIC_MODEL))
+        return ("bertopic", joblib.load(BERTOPIC_MODEL))
     if TOPIC_MODEL.exists():
-        t = get_topic_for_text(text, str(TOPIC_MODEL))
+        return ("lda", joblib.load(TOPIC_MODEL))
+    return ("none", None)
+
+
+def resolve_topic(text: str) -> dict:
+    method, artifact = load_topic_artifact()
+    if method == "bertopic" and artifact is not None:
+        return get_bertopic_for_text(text, str(BERTOPIC_MODEL), artifact=artifact)
+    if method == "lda" and artifact is not None:
+        t = get_topic_for_text(text, str(TOPIC_MODEL), artifact=artifact)
         t["method"] = "lda"
         return t
     return {"theme": "General Service Quality", "topic_id": -1, "method": "none"}
@@ -87,9 +105,15 @@ def main() -> None:
     df = load_data()
     report = load_report()
 
-    tabs = st.tabs(["Overview", "Analyze Review", "Topic Insights"])
+    active_tab = st.radio(
+        "Navigation",
+        ["Overview", "Analyze Review", "Topic Insights"],
+        horizontal=True,
+        label_visibility="collapsed",
+        key="active_tab",
+    )
 
-    with tabs[0]:
+    if active_tab == "Overview":
         st.markdown(
             "End-to-end customer satisfaction intelligence for **British Airways** — combining "
             "NLP sentiment scoring (VADER, TextBlob, DistilBERT, Comprehend), CSAT prediction, "
@@ -129,7 +153,7 @@ def main() -> None:
             use_container_width=True,
         )
 
-    with tabs[1]:
+    elif active_tab == "Analyze Review":
         st.subheader("Real-Time Review Analysis")
         default = (
             df["combined_text"].iloc[0]
@@ -143,28 +167,51 @@ def main() -> None:
         use_distilbert = c3.checkbox("DistilBERT", value=False)
 
         if st.button("Analyze", type="primary"):
-            sentiment = analyze_text(review_text, use_comprehend=use_comprehend)
-            if use_distilbert:
-                from src.sentiment.distilbert_analyzer import analyze_distilbert
+            if not review_text.strip():
+                st.warning("Please enter a customer review to analyze.")
+            else:
+                try:
+                    with st.spinner("Analyzing review (first run loads NLP/topic models)..."):
+                        sentiment = analyze_text(review_text, use_comprehend=use_comprehend)
+                        if use_distilbert:
+                            from src.sentiment.distilbert_analyzer import analyze_distilbert
 
-                sentiment.update(analyze_distilbert(review_text))
-            csat = (
-                predict_csat(review_text, sentiment, str(CSAT_MODEL))
-                if CSAT_MODEL.exists()
-                else max(1.0, min(5.0, round(3.0 + sentiment["vader_compound"] * 2.0, 2)))
-            )
-            topic = resolve_topic(review_text)
-            recs = generate_recommendations(
-                review_text, topic["theme"], sentiment["label"], csat, use_bedrock=use_bedrock
-            )
+                            sentiment.update(analyze_distilbert(review_text))
+                        csat_artifact = load_csat_artifact()
+                        csat = (
+                            predict_csat(review_text, sentiment, str(CSAT_MODEL), artifact=csat_artifact)
+                            if csat_artifact is not None
+                            else max(1.0, min(5.0, round(3.0 + sentiment["vader_compound"] * 2.0, 2)))
+                        )
+                        topic = resolve_topic(review_text)
+                        recs = generate_recommendations(
+                            review_text, topic["theme"], sentiment["label"], csat, use_bedrock=use_bedrock
+                        )
+                    st.session_state["last_analysis"] = {
+                        "csat": csat,
+                        "sentiment": sentiment,
+                        "topic": topic,
+                        "recommendations": recs,
+                    }
+                except Exception as exc:
+                    st.error(f"Analysis failed: {exc}")
+
+        if "last_analysis" in st.session_state:
+            res = st.session_state["last_analysis"]
             m1, m2, m3, m4 = st.columns(4)
-            m1.metric("CSAT", f"{csat}/5")
-            m2.metric("Sentiment", sentiment["label"].title())
-            m3.metric("Theme", topic["theme"])
-            m4.metric("Model", topic.get("method", "lda").upper())
-            st.json({"sentiment": sentiment, "topic": topic, "recommendations": recs})
+            m1.metric("CSAT", f"{res['csat']}/5")
+            m2.metric("Sentiment", res["sentiment"]["label"].title())
+            m3.metric("Theme", res["topic"]["theme"])
+            m4.metric("Model", res["topic"].get("method", "lda").upper())
+            st.json(
+                {
+                    "sentiment": res["sentiment"],
+                    "topic": res["topic"],
+                    "recommendations": res["recommendations"],
+                }
+            )
 
-    with tabs[2]:
+    elif active_tab == "Topic Insights":
         st.subheader("Negative Review Themes")
         lda_summary = report.get("lda_topic_summary", report.get("topic_summary", []))
         bertopic_summary = report.get("bertopic_topic_summary", [])

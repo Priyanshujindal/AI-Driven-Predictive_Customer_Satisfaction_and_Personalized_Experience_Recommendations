@@ -19,7 +19,7 @@ from src.modeling.topic_modeling import get_topic_for_text, predict_csat
 from src.recommendations.recommendation_engine import generate_recommendations
 from src.sentiment.sentiment_analyzer import analyze_text
 
-st.set_page_config(page_title="BA Customer Satisfaction Dashboard", page_icon="✈️", layout="wide")
+st.set_page_config(page_title="SkySense — Customer Satisfaction Dashboard", page_icon="✈️", layout="wide")
 
 PROCESSED_PATH = ROOT / "data/processed/ba_reviews_enriched.csv"
 REPORT_PATH = ROOT / "artifacts/training_report.json"
@@ -81,13 +81,13 @@ def resolve_topic(text: str) -> dict:
 
 
 def main() -> None:
-    st.title("✈️ British Airways — Customer Satisfaction Intelligence")
+    st.title("✈️ SkySense — Customer Satisfaction Intelligence")
     st.caption("NLP sentiment · CSAT prediction · LDA/BERTopic · Bedrock recommendations")
 
     df = load_data()
     report = load_report()
 
-    tabs = st.tabs(["Overview", "Analyze Review", "Topic Insights", "AWS & API", "Deployment"])
+    tabs = st.tabs(["Overview", "Analyze Review", "Topic Insights"])
 
     with tabs[0]:
         st.markdown(
@@ -189,26 +189,6 @@ def main() -> None:
 
         if not lda_summary and not bertopic_summary:
             st.info("Run `python scripts/train_models.py` to generate topic insights.")
-
-    with tabs[3]:
-        st.subheader("Serverless API Endpoints")
-        st.code(
-            "POST /sentiment\nPOST /predict-csat\nPOST /recommendations",
-            language="text",
-        )
-        st.markdown("**AWS Services:** Lambda · API Gateway · S3 · DynamoDB · Comprehend · Bedrock · SageMaker")
-        st.markdown("**Event-driven:** Upload CSV to `s3://<bucket>/uploads/` → auto-analysis")
-
-    with tabs[4]:
-        st.subheader("Deploy to AWS")
-        st.code(
-            "python scripts/package_for_deploy.py\n"
-            "cd infrastructure\n"
-            "sam build\n"
-            "sam deploy --guided\n"
-            "python scripts/upload_to_s3.py --bucket <your-bucket>",
-            language="bash",
-        )
 
 
 if __name__ == "__main__":
